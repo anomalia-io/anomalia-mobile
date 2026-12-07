@@ -20,11 +20,20 @@ La aplicación móvil desarrollada en **Flutter** permite a los operadores recib
 ## Configuración del servidor
 La app arranca sin servidor configurado: `services/api_service.dart` lee
 `API_BASE_URL` vía `--dart-define` o vacío, y muestra `ServerConfigScreen`. El usuario
-ingresa la URL del gateway (p. ej. `https://mi-servidor.example.com/api/v1`); `normalizeBaseUrl`
-agrega `/api/v1` si falta. También se puede preconfigurar con el **QR de la web**:
+ingresa la URL del gateway (p. ej. `https://mi-servidor.example.com`); `normalizeBaseUrl`
+agrega el esquema y `/api/v1` si faltan. Antes de guardar, `validateBaseUrl` rechaza
+hosts loopback (`localhost`, `127.0.0.1`) y dominios `.local` (no resuelven desde el
+celular) y `probeServer` consulta `GET /api/v1/settings/auth` para confirmar conectividad.
+También se puede preconfigurar con el **QR de la web**:
 el login (`login.html`) y el panel admin (`index.html`) muestran la URL y un QR
 colapsados por defecto (se despliegan al click). El QR codifica
 `anomalia://config?base_url=<origin>`.
+
+Al escanear el QR desde la web con la app ya abierta, el deep link se procesa en caliente
+(`AppLinks.uriLinkStream` → `navigatorKey`), se valida/prueba la URL y se navega al login
+sin reiniciar la app. Al abrir el QR con la app cerrada, `getInitialLink()` aplica el mismo
+flujo. El escáner interno usa `mobile_scanner ^7.5.0` (compatible con Android 14) con
+`detectionSpeed.noDuplicates` y `autoZoom`.
 
 ## Autenticación OIDC (spec 020)
 La pantalla de login consulta `GET /api/v1/settings/auth` y respeta el modo
@@ -37,14 +46,22 @@ configurado:
 El botón OIDC llama a `GET /api/v1/oidc/login?session_type=mobile&redirect_uri=anomalia://callback`
 y abre la URL del IdP en el navegador externo (`url_launcher`). El IdP redirige
 al deep link `anomalia://callback?code=…&state=…`, capturado en `main.dart` con
-`AppLinks` (`getInitialAppLink()` + `uriLinkStream`); la app entonces llama a
+`AppLinks` (`getInitialLink()` + `uriLinkStream`, deduplicado y con `navigatorKey`
+para funcionar tanto en frío como en caliente); la app entonces llama a
 `GET /api/v1/oidc/callback` (`completeOidcMobile`) que devuelve JSON
 `{access_token, username, role}` y lo guarda en `SharedPreferences`
 (`auth_token`) antes de navegar a la pantalla de alertas.
 
+El login local exige formato email (el backend lo valida, p. ej.
+`root@anomalia.local`); los errores reales del backend (`detail`) se muestran en
+pantalla en lugar de un mensaje genérico.
+
 El esquema `anomalia` debe estar declarado en `AndroidManifest.xml`
 (intent-filter `VIEW`/`BROWSABLE`) y en `ios/Runner/Info.plist`
-(`CFBundleURLTypes`).
+(`CFBundleURLTypes`). El manifest declara además
+`flutter_deeplinking_enabled=false`: los links los maneja el plugin `app_links`,
+no el router nativo de Flutter (necesario para que los links en caliente lleguen
+a la app desde Flutter 3.24).
 
 ## Red, TLS y QR
 

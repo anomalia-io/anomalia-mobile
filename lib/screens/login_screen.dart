@@ -22,6 +22,9 @@ class _LoginScreenState extends State<LoginScreen> {
   String _errorMessage = '';
   String _authMode = 'hybrid'; // por defecto
 
+  static final RegExp _emailRegex =
+      RegExp(r'^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$');
+
   @override
   void initState() {
     super.initState();
@@ -45,11 +48,19 @@ class _LoginScreenState extends State<LoginScreen> {
 
   void _login() async {
     final username = _usernameController.text.trim();
-    final password = _passwordController.text.trim();
+    final password = _passwordController.text;
 
     if (username.isEmpty || password.isEmpty) {
       setState(() {
         _errorMessage = 'Por favor, complete todos los campos.';
+      });
+      return;
+    }
+
+    if (!_emailRegex.hasMatch(username)) {
+      setState(() {
+        _errorMessage =
+            'Ingresá un usuario con formato email (ej. root@anomalia.local).';
       });
       return;
     }
@@ -154,6 +165,12 @@ class _LoginScreenState extends State<LoginScreen> {
                 context,
                 MaterialPageRoute(builder: (context) => const ServerConfigScreen()),
               );
+              if (!mounted) return;
+              setState(() {
+                _isLoadingConfig = true;
+                _errorMessage = '';
+              });
+              await _loadAuthConfig();
             },
           ),
         ],
@@ -197,8 +214,13 @@ class _LoginScreenState extends State<LoginScreen> {
                       if (_authMode != 'oidc_only') ...[
                         TextField(
                           controller: _usernameController,
+                          keyboardType: TextInputType.emailAddress,
+                          autocorrect: false,
+                          textInputAction: TextInputAction.next,
+                          autofillHints: const [AutofillHints.username],
                           decoration: const InputDecoration(
-                            labelText: 'Usuario',
+                            labelText: 'Usuario o email',
+                            hintText: 'usuario@dominio.local',
                             border: OutlineInputBorder(),
                           ),
                         ),
@@ -206,6 +228,9 @@ class _LoginScreenState extends State<LoginScreen> {
                         TextField(
                           controller: _passwordController,
                           obscureText: true,
+                          textInputAction: TextInputAction.done,
+                          autofillHints: const [AutofillHints.password],
+                          onSubmitted: (_) => _login(),
                           decoration: const InputDecoration(
                             labelText: 'Contraseña',
                             border: OutlineInputBorder(),

@@ -89,14 +89,18 @@ https://<IP_LAN>/api/v1
 ```
 
 `normalizeBaseUrl` agrega `/api/v1` si falta y tolera con/sin esquema y barra final.
+Antes de guardar, la app rechaza hosts loopback/`.local` y prueba que
+`GET /api/v1/settings/auth` responda.
 
 ### Atajo con QR (web)
 
 Abrir la web **desde la IP LAN**: `https://<IP_LAN>/login`. El certificado generado
 usa esa IP como CN y ya la incluye en el SAN, junto con `anomalia.local`, `localhost` y
 `127.0.0.1`. El QR del login usa `window.location.origin`, así que codifica
-`anomalia://config?base_url=https://<IP_LAN>`. Escanearlo en el celular → la app se
-autoconfigura (deep link `anomalia://config`).
+`anomalia://config?base_url=https://<IP_LAN>`. Escanearlo con la cámara del celular
+(con la app instalada) abre la app, valida y prueba la URL, y navega **directo al
+login sin reiniciar**. También se puede escanear desde el botón **"Escanear QR"**
+de `ServerConfigScreen` (usa `mobile_scanner ^7.5.0`, compatible con Android 14).
 
 > El bloque **"Acceso desde app móvil"** está **colapsado por defecto**: hacer click para
 > desplegar la URL y el QR. Si se abre la web como `https://anomalia.local`, el QR apuntará
@@ -138,6 +142,13 @@ entre el navegador del celular y el backend.
   (`-k` ignora la validación del certificado y no reemplaza confiar en la CA).
 - **SSO abre el navegador pero no vuelve a la app**: el issuer debe ser la IP LAN (paso 7) y
   `anomalia://callback` debe estar en la allowlist del client.
+- **Escanear el QR abre la app pero queda en la pantalla anterior**: verificar que el
+  manifest tenga `flutter_deeplinking_enabled=false`; los links en caliente los maneja
+  `app_links` vía `uriLinkStream` + `navigatorKey`, sin reiniciar.
+- **El escáner abre la cámara pero no detecta (Android 14)**: usar `mobile_scanner ^7.5.0`
+  (las versiones `5.x` fallan en Android 14 aunque la cámara se muestre).
+- **Login local devuelve 400 "Formato de email inválido"**: el usuario debe tener formato
+  email (p. ej. `root@anomalia.local`); la app ahora lo valida antes de enviar.
 - **Release no conecta**: TLS estricto; instalá y confiá la CA local en el celular. El proyecto
   no declara una configuración de red de Android adicional.
 

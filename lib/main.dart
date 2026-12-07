@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 import 'screens/login_screen.dart';
@@ -21,6 +23,12 @@ class AnomaliaApp extends StatefulWidget {
 
 class _AnomaliaAppState extends State<AnomaliaApp> {
   final AppLinks _appLinks = AppLinks();
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+  final GlobalKey<ScaffoldMessengerState> _scaffoldMessengerKey =
+      GlobalKey<ScaffoldMessengerState>();
+
+  StreamSubscription<Uri>? _linkSubscription;
+  Uri? _lastLink;
 
   @override
   void initState() {
@@ -32,38 +40,75 @@ class _AnomaliaAppState extends State<AnomaliaApp> {
     }
   }
 
-  Future<void> _initDeepLinks() async {
-    // Link inicial (app abierta desde cero por el callback OIDC).
-    final initial = await _appLinks.getInitialLink();
-    if (initial != null) {
-      await _handleCallback(initial);
-    }
-
-    // Links en caliente (app ya en primer plano).
-    _appLinks.uriLinkStream.listen((uri) {
-      _handleCallback(uri);
-    });
+  @override
+  void dispose() {
+    _linkSubscription?.cancel();
+    super.dispose();
   }
 
-  Future<void> _handleCallback(Uri uri) async {
+  Future<void> _initDeepLinks() async {
+    try {
+      final initial = await _appLinks.getInitialLink();
+      if (initial != null) {
+        _dispatchLink(initial);
+      }
+    } catch (_) {
+      // Sin plugin de deep links (tests) o link inicial inválido.
+    }
+
+    try {
+      _linkSubscription = _appLinks.uriLinkStream.listen(
+        _dispatchLink,
+        onError: (_) {},
+      );
+    } catch (_) {}
+  }
+
+  void _dispatchLink(Uri uri) {
     if (uri.scheme != 'anomalia') return;
+    if (_lastLink == uri) return;
+    _lastLink = uri;
+
+    if (_navigatorKey.currentState != null) {
+      _handleLink(uri);
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _handleLink(uri);
+      });
+    }
+  }
+
+  Future<void> _handleLink(Uri uri) async {
+    final nav = _navigatorKey.currentState;
+    if (nav == null) return;
 
     // Deep link para preconfigurar servidor: anomalia://config?base_url=...
     if (uri.host == 'config') {
-      final baseUrl = uri.queryParameters['base_url'] ?? uri.queryParameters['url'];
-      if (baseUrl != null && baseUrl.isNotEmpty) {
-        try {
-          await ApiService.setBaseUrl(baseUrl);
-          if (!mounted) return;
-          _showMessage('Servidor configurado desde enlace');
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(builder: (context) => const LoginScreen()),
-          );
-          return;
-        } catch (e) {
-          _showMessage('Error configurando servidor: ${e.toString().replaceAll("Exception: ", "")}', isError: true);
-        }
+      final baseUrl =
+          uri.queryParameters['base_url'] ?? uri.queryParameters['url'];
+      if (baseUrl == null || baseUrl.isEmpty) return;
+
+      final validationError = ApiService.validateBaseUrl(baseUrl);
+      if (validationError != null) {
+        _showMessage(validationError, isError: true);
+        return;
+      }
+
+      try {
+        await ApiService.probeServer(baseUrl);
+        final normalized = await ApiService.setBaseUrl(baseUrl);
+        if (!mounted || !nav.mounted) return;
+        _showMessage('Servidor configurado: $normalized');
+        nav.pushAndRemoveUntil(
+          MaterialPageRoute(builder: (context) => const LoginScreen()),
+          (route) => false,
+        );
+      } catch (e) {
+        _showMessage(
+          'No se pudo conectar con el servidor. Verificá la URL. '
+          '(${e.toString().replaceAll("Exception: ", "")})',
+          isError: true,
+        );
       }
       return;
     }
@@ -71,7 +116,8 @@ class _AnomaliaAppState extends State<AnomaliaApp> {
     // Deep link de callback OIDC: anomalia://callback
     if (uri.host != 'callback') return;
 
-    final error = uri.queryParameters['error'] ?? uri.queryParameters['error_description'];
+    final error =
+        uri.queryParameters['error'] ?? uri.queryParameters['error_description'];
     if (error != null && error.isNotEmpty) {
       _showMessage('Error OIDC: $error', isError: true);
       return;
@@ -93,7 +139,10 @@ class _AnomaliaAppState extends State<AnomaliaApp> {
         username = result['username'] as String?;
         role = result['role'] as String?;
       } catch (e) {
-        _showMessage('Error OIDC: ${e.toString().replaceAll("Exception: ", "")}', isError: true);
+        _showMessage(
+          'Error OIDC: ${e.toString().replaceAll("Exception: ", "")}',
+          isError: true,
+        );
         return;
       }
     } else {
@@ -118,16 +167,15 @@ class _AnomaliaAppState extends State<AnomaliaApp> {
     // Try to register FCM token after login
     NotificationService.instance.registerDeviceIfPossible();
 
-    if (!mounted) return;
-    Navigator.pushReplacement(
-      context,
+    if (!mounted || !nav.mounted) return;
+    nav.pushAndRemoveUntil(
       MaterialPageRoute(builder: (context) => const AlertsScreen()),
+      (route) => false,
     );
   }
 
   void _showMessage(String message, {bool isError = false}) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
+    _scaffoldMessengerKey.currentState?.showSnackBar(
       SnackBar(
         content: Text(message),
         backgroundColor: isError ? Colors.red : null,
@@ -139,6 +187,8 @@ class _AnomaliaAppState extends State<AnomaliaApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'anomalIAGW',
+      navigatorKey: _navigatorKey,
+      scaffoldMessengerKey: _scaffoldMessengerKey,
       theme: ThemeData(
         useMaterial3: true,
         brightness: Brightness.dark,

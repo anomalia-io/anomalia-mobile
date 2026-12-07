@@ -48,11 +48,49 @@ class ApiService {
     var url = raw.trim();
     if (url.isEmpty) return _compiledDefault;
     if (!url.contains('://')) url = 'https://$url';
-    while (url.endsWith('/')) {
-      url = url.substring(0, url.length - 1);
+    url = url.replaceAll(RegExp(r'/+$'), '');
+    if (!RegExp(r'/api/v1(/|$)').hasMatch(url)) {
+      url = '$url/api/v1';
     }
-    if (!url.endsWith('/api/v1')) url = '$url/api/v1';
     return url;
+  }
+
+  /// Valida que la URL sea usable desde un celular. Devuelve el mensaje de
+  /// error o `null` si es válida. Rechaza loopback y `.local`, que no
+  /// resuelven desde el teléfono en la LAN.
+  static String? validateBaseUrl(String raw) {
+    final value = raw.trim();
+    if (value.isEmpty) return 'Ingresá la URL del servidor.';
+
+    final normalized = normalizeBaseUrl(value);
+    final uri = Uri.tryParse(normalized);
+    if (uri == null ||
+        uri.host.isEmpty ||
+        (uri.scheme != 'https' && uri.scheme != 'http')) {
+      return 'URL inválida. Ejemplo: https://192.168.1.27';
+    }
+
+    final host = uri.host.toLowerCase();
+    const loopback = {'localhost', '127.0.0.1', '0.0.0.0', '::1', '[::1]'};
+    if (loopback.contains(host) || host.endsWith('.local')) {
+      return 'Ese host no es accesible desde el celular. Usá la IP LAN del '
+          'servidor (ej. https://192.168.1.27).';
+    }
+    return null;
+  }
+
+  /// Extrae el `detail` del backend para mostrar el error real al usuario.
+  static String _errorDetail(http.Response response, String fallback) {
+    try {
+      final data = jsonDecode(response.body);
+      if (data is Map) {
+        final detail = data['detail'] ?? data['error'] ?? data['message'];
+        if (detail != null && detail.toString().isNotEmpty) {
+          return detail.toString();
+        }
+      }
+    } catch (_) {}
+    return '$fallback (${response.statusCode})';
   }
 
   /// Carga la URL guardada (si existe) en memoria. Llamar antes de `runApp`.
@@ -122,22 +160,22 @@ class ApiService {
   }
 
   static Future<String> getOidcLoginUrl() async {
+    final redirect = Uri.encodeComponent(kOidcCallbackRedirect);
+    late final http.Response response;
     try {
-      final response = await _client.get(
-        Uri.parse('$baseUrl/oidc/login?session_type=mobile&redirect_uri=$kOidcCallbackRedirect'),
+      response = await _client.get(
+        Uri.parse('$baseUrl/oidc/login?session_type=mobile&redirect_uri=$redirect'),
         headers: {"Content-Type": "application/json"},
       );
-
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        return data['auth_url'] ?? data['url'] ?? '';
-      } else {
-        final errorData = jsonDecode(response.body);
-        throw Exception(errorData['detail'] ?? 'Error al obtener la URL de OIDC');
-      }
-    } catch (e) {
+    } catch (_) {
       throw Exception('No se pudo conectar con el servidor para OIDC');
     }
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body);
+      return data['auth_url'] ?? data['url'] ?? '';
+    }
+    throw Exception(_errorDetail(response, 'Error al obtener la URL de OIDC'));
   }
 
   /// Completa el flujo OIDC móvil: el IdP redirige a `anomalia://callback` con
@@ -150,7 +188,7 @@ class ApiService {
 
     final data = jsonDecode(response.body);
     if (response.statusCode != 200) {
-      throw Exception(data['error'] ?? 'Error completando OIDC');
+      throw Exception(_errorDetail(response, 'Error completando OIDC'));
     }
     return data;
   }
@@ -182,14 +220,8 @@ class ApiService {
       } catch (e) {
         throw Exception('Error al procesar la respuesta del servidor.');
       }
-    } else {
-      try {
-        final errorData = jsonDecode(response.body);
-        throw Exception(errorData['detail'] ?? 'Error de autenticación');
-      } catch (_) {
-        throw Exception('Error del servidor (${response.statusCode})');
-      }
     }
+    throw Exception(_errorDetail(response, 'Error de autenticación'));
   }
 
   // ==========================================
@@ -212,12 +244,7 @@ class ApiService {
           .map((e) => Map<String, dynamic>.from(e))
           .toList();
     }
-    try {
-      final errorData = jsonDecode(response.body);
-      throw Exception(errorData['detail'] ?? 'Error al cargar tenants');
-    } catch (_) {
-      throw Exception('Error del servidor (${response.statusCode})');
-    }
+    throw Exception(_errorDetail(response, 'Error al cargar tenants'));
   }
 
   // ==========================================
@@ -232,12 +259,7 @@ class ApiService {
           .map((e) => AlertItem.fromJson(e as Map<String, dynamic>))
           .toList();
     }
-    try {
-      final errorData = jsonDecode(response.body);
-      throw Exception(errorData['detail'] ?? 'Error al cargar alertas');
-    } catch (_) {
-      throw Exception('Error del servidor (${response.statusCode})');
-    }
+    throw Exception(_errorDetail(response, 'Error al cargar alertas'));
   }
 
   /// Alertas activas (`status='firing'`) visibles para el usuario.
@@ -282,12 +304,7 @@ class ApiService {
       final total = (data['total'] as num?)?.toInt() ?? items.length;
       return AlertPage(items: items, total: total);
     }
-    try {
-      final errorData = jsonDecode(response.body);
-      throw Exception(errorData['detail'] ?? 'Error al cargar el historial');
-    } catch (_) {
-      throw Exception('Error del servidor (${response.statusCode})');
-    }
+    throw Exception(_errorDetail(response, 'Error al cargar el historial'));
   }
 
   /// Ajusta la criticidad de una alerta (requiere perfil alerts_manager).
@@ -299,12 +316,7 @@ class ApiService {
       body: jsonEncode({'severity': severity}),
     );
     if (response.statusCode != 200) {
-      try {
-        final errorData = jsonDecode(response.body);
-        throw Exception(errorData['detail'] ?? 'Error al ajustar criticidad');
-      } catch (_) {
-        throw Exception('Error del servidor (${response.statusCode})');
-      }
+      throw Exception(_errorDetail(response, 'Error al ajustar criticidad'));
     }
   }
 
@@ -324,12 +336,7 @@ class ApiService {
       body: jsonEncode({'fcm_token': fcmToken, 'platform': platform}),
     );
     if (response.statusCode != 200 && response.statusCode != 201) {
-      try {
-        final errorData = jsonDecode(response.body);
-        throw Exception(errorData['detail'] ?? 'Error al registrar el dispositivo');
-      } catch (_) {
-        throw Exception('Error del servidor (${response.statusCode})');
-      }
+      throw Exception(_errorDetail(response, 'Error al registrar el dispositivo'));
     }
   }
 
@@ -341,12 +348,7 @@ class ApiService {
       headers: headers,
     );
     if (response.statusCode != 200 && response.statusCode != 204) {
-      try {
-        final errorData = jsonDecode(response.body);
-        throw Exception(errorData['detail'] ?? 'Error al eliminar el dispositivo');
-      } catch (_) {
-        throw Exception('Error del servidor (${response.statusCode})');
-      }
+      throw Exception(_errorDetail(response, 'Error al eliminar el dispositivo'));
     }
   }
 
@@ -361,11 +363,6 @@ class ApiService {
       final data = jsonDecode(response.body);
       return data is Map<String, dynamic> ? data : <String, dynamic>{};
     }
-    try {
-      final errorData = jsonDecode(response.body);
-      throw Exception(errorData['detail'] ?? 'Error obteniendo datos del usuario');
-    } catch (_) {
-      throw Exception('Error del servidor (${response.statusCode})');
-    }
+    throw Exception(_errorDetail(response, 'Error obteniendo datos del usuario'));
   }
 }

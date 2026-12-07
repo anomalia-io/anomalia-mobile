@@ -3,6 +3,23 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import '../services/api_service.dart';
 import 'login_screen.dart';
 
+/// Extrae la URL del servidor a partir del texto escaneado.
+///
+/// Soporta el deep link `anomalia://config?base_url=...` y una URL cruda.
+String? parseScannedConfig(String raw) {
+  final value = raw.trim();
+  if (value.isEmpty) return null;
+  try {
+    final uri = Uri.parse(value);
+    if (uri.scheme == 'anomalia' && uri.host == 'config') {
+      final q = uri.queryParameters['base_url'] ?? uri.queryParameters['url'];
+      if (q != null && q.trim().isNotEmpty) return q.trim();
+      return null;
+    }
+  } catch (_) {}
+  return value;
+}
+
 /// Configuración del servidor (gateway) al que se conecta la app.
 ///
 /// La URL se obtiene desde la web: aparece en la página de login y en
@@ -33,8 +50,9 @@ class _ServerConfigScreenState extends State<ServerConfigScreen> {
 
   Future<void> _saveAndTest() async {
     final raw = _urlController.text.trim();
-    if (raw.isEmpty) {
-      setState(() => _errorMessage = 'Ingresá la URL del servidor.');
+    final validationError = ApiService.validateBaseUrl(raw);
+    if (validationError != null) {
+      setState(() => _errorMessage = validationError);
       return;
     }
 
@@ -71,32 +89,22 @@ class _ServerConfigScreenState extends State<ServerConfigScreen> {
     }
   }
 
-  void _openQrScanner() {
-    Navigator.push(
+  Future<void> _openQrScanner() async {
+    final scanned = await Navigator.push<String>(
       context,
-      MaterialPageRoute(
-        builder: (context) => QrScannerView(
-          onScanned: (scannedValue) {
-            String url = scannedValue;
-            // Parsear deep link anomalia://config?base_url=... si viene en ese formato
-            try {
-              final uri = Uri.parse(scannedValue);
-              if (uri.scheme == 'anomalia' && uri.host == 'config') {
-                final qBase = uri.queryParameters['base_url'];
-                if (qBase != null && qBase.isNotEmpty) {
-                  url = qBase;
-                }
-              }
-            } catch (_) {}
-
-            setState(() {
-              _urlController.text = url;
-            });
-            _saveAndTest();
-          },
-        ),
-      ),
+      MaterialPageRoute(builder: (context) => const QrScannerView()),
     );
+    if (!mounted || scanned == null) return;
+
+    final parsed = parseScannedConfig(scanned);
+    if (parsed == null) {
+      setState(() => _errorMessage =
+          'El QR no contiene una URL de servidor válida.');
+      return;
+    }
+
+    setState(() => _urlController.text = parsed);
+    await _saveAndTest();
   }
 
   @override
@@ -135,14 +143,14 @@ class _ServerConfigScreenState extends State<ServerConfigScreen> {
                   autocorrect: false,
                   decoration: const InputDecoration(
                     labelText: 'URL del servidor',
-                    hintText: 'https://mi-servidor',
+                    hintText: 'https://192.168.1.27',
                     prefixIcon: Icon(Icons.link),
                     border: OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 8),
                 const Text(
-                  'Ejemplo: https://anomalia.local  (se agrega /api/v1 automáticamente).',
+                  'Ejemplo: https://192.168.1.27  (se agrega /api/v1 automáticamente).',
                   style: TextStyle(fontSize: 12, color: Colors.grey),
                 ),
                 if (_errorMessage.isNotEmpty) ...[
@@ -187,28 +195,143 @@ class _ServerConfigScreenState extends State<ServerConfigScreen> {
   }
 }
 
-class QrScannerView extends StatelessWidget {
-  final ValueChanged<String> onScanned;
+/// Vista de escaneo de QR para preconfigurar el servidor.
+///
+/// Devuelve el texto detectado con `Navigator.pop(context, valor)`.
+class QrScannerView extends StatefulWidget {
+  const QrScannerView({super.key});
 
-  const QrScannerView({super.key, required this.onScanned});
+  @override
+  State<QrScannerView> createState() => _QrScannerViewState();
+}
+
+class _QrScannerViewState extends State<QrScannerView> {
+  late final MobileScannerController _controller;
+  bool _handled = false;
+  String? _runtimeError;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = MobileScannerController(
+      autoStart: true,
+      detectionSpeed: DetectionSpeed.noDuplicates,
+      formats: const [BarcodeFormat.qrCode],
+      autoZoom: true,
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _handleCapture(BarcodeCapture capture) async {
+    if (_handled) return;
+    for (final barcode in capture.barcodes) {
+      final value = barcode.rawValue?.trim();
+      if (value != null && value.isNotEmpty) {
+        _handled = true;
+        try {
+          await _controller.stop();
+        } catch (_) {}
+        if (mounted) Navigator.of(context).pop(value);
+        return;
+      }
+    }
+  }
+
+  void _handleDetectError(Object error, StackTrace stackTrace) {
+    if (!mounted) return;
+    setState(() => _runtimeError = error.toString());
+  }
+
+  Future<void> _retry() async {
+    setState(() => _runtimeError = null);
+    try {
+      await _controller.start();
+    } catch (e) {
+      if (mounted) setState(() => _runtimeError = e.toString());
+    }
+  }
+
+  Widget _buildError(BuildContext context, MobileScannerException error) {
+    final permissionDenied =
+        error.errorCode == MobileScannerErrorCode.permissionDenied;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.no_photography_outlined,
+                size: 56, color: Colors.white70),
+            const SizedBox(height: 12),
+            Text(
+              permissionDenied
+                  ? 'Permiso de cámara denegado. Habilitalo en Ajustes y reintentá.'
+                  : 'No se pudo iniciar la cámara (${error.errorCode.name}).',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton.icon(
+              onPressed: _retry,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Reintentar'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Escanear QR de Configuración')),
-      body: MobileScanner(
-        onDetect: (capture) {
-          final List<Barcode> barcodes = capture.barcodes;
-          for (final barcode in barcodes) {
-            if (barcode.rawValue != null) {
-              final val = barcode.rawValue!;
-              // Evitar múltiples pops
-              Navigator.pop(context);
-              onScanned(val);
-              break;
-            }
-          }
-        },
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          MobileScanner(
+            controller: _controller,
+            onDetect: _handleCapture,
+            onDetectError: _handleDetectError,
+            errorBuilder: _buildError,
+          ),
+          const Positioned(
+            left: 24,
+            right: 24,
+            bottom: 40,
+            child: Text(
+              'Apuntá al QR de la consola web',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 16,
+                shadows: [Shadow(blurRadius: 4, color: Colors.black)],
+              ),
+            ),
+          ),
+          if (_runtimeError != null)
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: 88,
+              child: Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.black54,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  'Error de escaneo: $_runtimeError',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.orangeAccent, fontSize: 12),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
