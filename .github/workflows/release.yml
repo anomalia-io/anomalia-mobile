@@ -14,6 +14,14 @@ jobs:
           flutter-version: "3.47.2"
           channel: stable
 
+      - name: Write google-services.json
+        run: |
+          echo "${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}" | base64 -d > android/app/google-services.json
+          if [ ! -s android/app/google-services.json ]; then
+            echo "::error::android/app/google-services.json no existe o está vacío"
+            exit 1
+          fi
+
       - name: Decode keystore
         run: echo "${{ secrets.RELEASE_KEYSTORE }}" | base64 -d > android/app/release-keystore.jks
 
