@@ -75,7 +75,9 @@ jobs:
             --notes "- Anomalia Mobile: complemento móvil oficial para Android de la plataforma Anomalía.
             - Diseñado para la recepción y consulta en tiempo real de alertas enriquecidas por Inteligencia Artificial.
             - Características: Recepción de alertas, Notificaciones Push (FCM), configuración rápida por escaneo de QR y autenticación OIDC/SSO.
+            - Desde la 1.1.1: el escáner QR inicia correctamente en la primera apertura, gestiona el permiso de cámara y es compatible con el QR de la consola (300×300, corrección M, marco blanco).
             - Archivos: anomalia.apk y checksums.txt.
-            - Si actualizás desde la 1.0.0 (firmada con debug), desinstalá la app anterior antes de instalar esta versión." \
+            - Si actualizás desde la 1.0.0 (firmada con debug), desinstalá la app anterior antes de instalar esta versión.
+            - La 1.1.0 fue retirada; usá 1.1.1 o posterior. La actualización desde 1.1.0 es in-place (misma clave de release)." \
             anomalia.apk \
             checksums.txt

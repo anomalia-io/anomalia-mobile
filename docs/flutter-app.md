@@ -49,7 +49,9 @@ Al escanear el QR desde la web con la app ya abierta, el deep link se procesa en
 (`AppLinks.uriLinkStream` → `navigatorKey`), se valida/prueba la URL (y CA si aplica) y
 se navega al login sin reiniciar la app. Al abrir el QR con la app cerrada,
 `getInitialLink()` aplica el mismo flujo. El escáner interno usa `mobile_scanner ^7.5.0`
-(compatible con Android 14) con `detectionSpeed.noDuplicates` y `autoZoom`.
+(compatible con Android 14) con `detectionSpeed.noDuplicates` y `autoZoom`; el controller
+se inicia después del primer frame y se detiene/reinicia con el ciclo de vida para que el
+permiso de cámara funcione en la primera apertura.
 
 ## Autenticación OIDC (spec 020)
 La pantalla de login consulta `GET /api/v1/settings/auth` y respeta el modo
@@ -108,7 +110,7 @@ Desde la **1.1.0**, `android/app/build.gradle.kts` lee `android/key.properties` 
 ese archivo los builds debug siguen funcionando; un build release falla con un mensaje
 claro. El workflow decodifica `RELEASE_KEYSTORE`, valida que el `.jks` no esté vacío y
 ejecuta `apksigner verify --print-certs anomalia.apk` antes de publicar. La 1.0.0 salió
-firmada con la clave de debug: requiere desinstalar antes de instalar la 1.1.0. Ver
+firmada con la clave de debug: requiere desinstalar antes de instalar la 1.1.1. Ver
 [releases.md](releases.md).
 
 ## Versiones y comandos
