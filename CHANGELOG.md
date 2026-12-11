@@ -7,7 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.1.0] - 2026-12-07
+## [1.1.1] - 2026-12-10
+
+### Fixed
+- El escáner QR inicia después del primer frame y se reinicia al reanudar la app,
+  para que el permiso de cámara funcione en la primera apertura.
+- El escáner se detiene y reanuda con el ciclo de vida; **Reintentar** reutiliza el
+  mismo flujo de arranque.
+- Compatibilidad con el QR de la consola web (300×300, corrección M y marco blanco)
+  para que lo lean tanto el escáner interno como la cámara del sistema.
+
+### Changed
+- La 1.1.0 fue retirada; usar 1.1.1 o posterior. La actualización desde 1.1.0 es
+  in-place porque comparte la misma clave de release.
+
+## [1.1.0] - 2026-12-07 [YANKED]
+
+> Reemplazada por 1.1.1: el escáner QR podía fallar en la primera apertura.
 
 ### Added
 - New brand logo and Android launcher icons.

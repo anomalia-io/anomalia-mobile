@@ -165,6 +165,11 @@ entre el navegador del celular y el backend.
   `app_links` vía `uriLinkStream` + `navigatorKey`, sin reiniciar.
 - **El escáner abre la cámara pero no detecta (Android 14)**: usar `mobile_scanner ^7.5.0`
   (las versiones `5.x` fallan en Android 14 aunque la cámara se muestre).
+- **El escáner no detecta en la primera apertura**: conceder el permiso de cámara cuando
+  lo pida. El escáner se inicia solo al volver del diálogo y se reinicia al reanudar la
+  app. Si se denegó, tocar **Reintentar** o habilitar la cámara en Ajustes.
+- **La cámara del sistema tampoco lee el QR**: regenerar el QR desde una consola
+  actualizada (300×300, corrección M y marco blanco de 20 px).
 - **Login local devuelve 400 "Formato de email inválido"**: el usuario debe tener formato
   email (p. ej. `root@anomalia.local`); la app ahora lo valida antes de enviar.
 - **Release no conecta**: TLS estricto. Escaneá un QR que incluya `ca_url`/`ca_sha256`,

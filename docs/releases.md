@@ -41,7 +41,10 @@ Para publicar releases hay que configurar **cuatro secrets** en GitHub:
 
 La versión **1.0.0** se publicó firmada con la clave de **debug**, por lo que Android no permite
 actualizarla in-place con una clave distinta: hay que **desinstalar** la 1.0.0 antes de instalar
-la 1.1.0 o posterior.
+la 1.1.1 o posterior.
+
+> La **1.1.0** fue retirada por un problema de arranque del escáner QR en la primera apertura.
+> La **1.1.1** la reemplaza y se actualiza in-place (misma clave de release).
 
 Para inspeccionar la firma del artefacto:
 
@@ -87,11 +90,11 @@ Guía de instalación y prueba en un celular real: [testing-on-device.md](testin
 El workflow `.github/workflows/release.yml` se dispara al pushear un tag `v*`:
 
 ```bash
-git tag v1.0.0
-git push origin v1.0.0
+git tag v1.1.1
+git push origin v1.1.1
 ```
 
 El workflow espera los secrets `RELEASE_KEYSTORE` (base64 del `.jks`), `RELEASE_STORE_PASSWORD`,
 `RELEASE_KEY_PASSWORD` y `RELEASE_KEY_ALIAS`, compila, renombra el artefacto a `anomalia.apk`,
 verifica la firma con `apksigner verify --print-certs`, genera `checksums.txt` y crea el Release
-con `--generate-notes`.
+con notas y los assets adjuntos.

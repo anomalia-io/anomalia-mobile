@@ -20,8 +20,9 @@ sha256sum -c checksums.txt
 
 > Los APK desde la **1.1.0** se firman con un keystore de release dedicado. El
 > workflow valida la firma con `apksigner verify --print-certs`. La versión
-> **1.0.0** salió firmada con la clave de debug: para actualizar a 1.1.0 hay que
-> **desinstalar** la app anterior. Ver [releases.md](docs/releases.md).
+> **1.0.0** salió firmada con la clave de debug: para actualizar a 1.1.1 hay que
+> **desinstalar** la app anterior. La **1.1.0** fue retirada; usá 1.1.1 o posterior.
+> Ver [releases.md](docs/releases.md).
 
 ### 2. Primera ejecución
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
@@ -279,7 +281,8 @@ class QrScannerView extends StatefulWidget {
   State<QrScannerView> createState() => _QrScannerViewState();
 }
 
-class _QrScannerViewState extends State<QrScannerView> {
+class _QrScannerViewState extends State<QrScannerView>
+    with WidgetsBindingObserver {
   late final MobileScannerController _controller;
   bool _handled = false;
   String? _runtimeError;
@@ -287,17 +290,53 @@ class _QrScannerViewState extends State<QrScannerView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _controller = MobileScannerController(
-      autoStart: true,
+      autoStart: false,
       detectionSpeed: DetectionSpeed.noDuplicates,
       formats: const [BarcodeFormat.qrCode],
       autoZoom: true,
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_startScanner());
+    });
+  }
+
+  Future<void> _startScanner() async {
+    if (!mounted || _handled) return;
+    if (_controller.value.isRunning || _controller.value.isStarting) return;
+    try {
+      await _controller.start();
+    } catch (e) {
+      if (mounted) setState(() => _runtimeError = e.toString());
+    }
+  }
+
+  Future<void> _stopScanner() async {
+    if (!_controller.value.isRunning) return;
+    try {
+      await _controller.stop();
+    } catch (_) {}
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_controller.value.hasCameraPermission) return;
+    switch (state) {
+      case AppLifecycleState.resumed:
+        unawaited(_startScanner());
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.detached:
+        unawaited(_stopScanner());
+    }
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_controller.dispose());
     super.dispose();
   }
 
@@ -323,11 +362,7 @@ class _QrScannerViewState extends State<QrScannerView> {
 
   Future<void> _retry() async {
     setState(() => _runtimeError = null);
-    try {
-      await _controller.start();
-    } catch (e) {
-      if (mounted) setState(() => _runtimeError = e.toString());
-    }
+    await _startScanner();
   }
 
   Widget _buildError(BuildContext context, MobileScannerException error) {
