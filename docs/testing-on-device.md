@@ -13,7 +13,8 @@ Guía para instalar y probar la aplicación móvil en un dispositivo Android fí
 - Stack desplegado y gateway accesible desde la LAN. IP LAN del host: **`<IP_LAN>`**
   (verificar con `ip -4 addr`).
 - El gateway TLS expone `https://<IP_LAN>`. Nginx termina TLS con un leaf firmado por una
-  **CA local**; el SAN debe cubrir la IP LAN y el cliente debe confiar en esa CA.
+  **CA local**; el SAN debe cubrir la IP LAN. La app importa esa CA desde el QR (o desde el
+  PEM pegado manualmente); no hace falta instalarla en el almacén de Android.
 - **`anomalia.local` NO resuelve en el celular** (no comparte el `/etc/hosts` del host).
   Usar siempre la **IP LAN `<IP_LAN>`** desde el celular, con SAN/CA coherentes.
 
@@ -21,10 +22,17 @@ Guía para instalar y probar la aplicación móvil en un dispositivo Android fí
 
 | Build | Certificado de la CA local | Uso |
 |-------|----------------------------|-----|
-| `flutter run` / `flutter build apk --debug` | **Aceptado** (`badCertificateCallback` en `kDebugMode`, `services/api_service.dart`) | Prueba en celular |
-| `flutter build apk --release` | TLS estricto: funciona solo si la CA está instalada y confiada en el dispositivo | Requiere CA confiada; sin configuración de red declarativa |
+| `flutter run` / `flutter build apk --debug` | **Aceptado** (`badCertificateCallback` en `kDebugMode`, `services/api_service.dart`), aunque el QR no traiga CA | Prueba en celular |
+| `flutter build apk --release` | TLS estricto con la CA importada por QR o el PEM manual; sin CA usa roots públicas | Requiere firmar con keystore de release |
 
-Para la prueba en celular usar **debug**. El proyecto no declara una configuración de red de Android adicional.
+En release la CA **no** se instala en el almacén de usuario de Android: la app la descarga
+desde `ca_url`, verifica el `ca_sha256` del QR, la importa al `SecurityContext` en memoria y
+la persiste en `SharedPreferences`. Para certificados públicos el QR no trae CA y se usan
+las roots del sistema.
+
+La firma de release usa `android/key.properties` y un keystore dedicado. Los APK desde la
+**1.1.0** ya no están debug-signed; la **1.0.0** sí, por lo que hay que desinstalarla antes
+de instalar la nueva versión. Ver [releases.md](releases.md).
 
 ## 3. Preparar el celular (Android)
 
@@ -90,17 +98,27 @@ https://<IP_LAN>/api/v1
 
 `normalizeBaseUrl` agrega `/api/v1` si falta y tolera con/sin esquema y barra final.
 Antes de guardar, la app rechaza hosts loopback/`.local` y prueba que
-`GET /api/v1/settings/auth` responda.
+`GET /api/v1/settings/auth` responda. Si el gateway usa CA privada (autofirmada o provista) y no
+escaneás el QR, pegá el PEM en el campo opcional **“CA del servidor (PEM, solo si es privada)”**; la
+app lo importa en memoria sin instalarlo en Android.
 
 ### Atajo con QR (web)
 
 Abrir la web **desde la IP LAN**: `https://<IP_LAN>/login`. El certificado generado
 usa esa IP como CN y ya la incluye en el SAN, junto con `anomalia.local`, `localhost` y
 `127.0.0.1`. El QR del login usa `window.location.origin`, así que codifica
-`anomalia://config?base_url=https://<IP_LAN>`. Escanearlo con la cámara del celular
-(con la app instalada) abre la app, valida y prueba la URL, y navega **directo al
-login sin reiniciar**. También se puede escanear desde el botón **"Escanear QR"**
-de `ServerConfigScreen` (usa `mobile_scanner ^7.5.0`, compatible con Android 14).
+`anomalia://config?base_url=https://<IP_LAN>`. Con CA privada (autofirmada o provista) agrega
+`&ca_url=http://<IP_LAN>/ca.crt&ca_sha256=<sha256>`. Escanearlo con la cámara del
+celular (con la app instalada) abre la app, valida la URL y la CA, prueba el servidor y
+navega **directo al login sin reiniciar**. También se puede escanear desde el botón
+**"Escanear QR"** de `ServerConfigScreen` (usa `mobile_scanner ^7.5.0`, compatible con
+Android 14).
+
+La app descarga la CA por HTTP, verifica que el hash SHA-256 coincida con el QR y que el
+host de `ca_url` sea el mismo del servidor. Si el certificado es público, el QR no trae
+CA y la app usa las roots públicas. La CA **no** se agrega al almacén de usuario de
+Android: se importa en el `SecurityContext` del proceso y se persiste en
+`SharedPreferences` junto con la URL.
 
 > El bloque **"Acceso desde app móvil"** está **colapsado por defecto**: hacer click para
 > desplegar la URL y el QR. Si se abre la web como `https://anomalia.local`, el QR apuntará
@@ -149,8 +167,13 @@ entre el navegador del celular y el backend.
   (las versiones `5.x` fallan en Android 14 aunque la cámara se muestre).
 - **Login local devuelve 400 "Formato de email inválido"**: el usuario debe tener formato
   email (p. ej. `root@anomalia.local`); la app ahora lo valida antes de enviar.
-- **Release no conecta**: TLS estricto; instalá y confiá la CA local en el celular. El proyecto
-  no declara una configuración de red de Android adicional.
+- **Release no conecta**: TLS estricto. Escaneá un QR que incluya `ca_url`/`ca_sha256`,
+  pegá el PEM manualmente, o usá un certificado público. La CA no se instala en Android;
+  la app la importa en memoria. Verificá que el SAN del certificado cubra el host.
+- **El QR falla con "host distinto"**: `ca_url` debe apuntar al mismo host que
+  `base_url`; si abriste la web por otra IP/hostname, regenerá el QR desde esa misma URL.
+- **El QR falla con hash inválido**: el `ca.crt` servido ya no coincide con el
+  `ca_sha256` del QR; regenerá el QR o corregí el archivo de CA.
 
 ## 9. Referencias
 

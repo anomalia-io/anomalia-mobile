@@ -17,6 +17,13 @@ jobs:
       - name: Decode keystore
         run: echo "${{ secrets.RELEASE_KEYSTORE }}" | base64 -d > android/app/release-keystore.jks
 
+      - name: Validate release keystore
+        run: |
+          if [ ! -s android/app/release-keystore.jks ]; then
+            echo "::error::android/app/release-keystore.jks no existe o está vacío"
+            exit 1
+          fi
+
       - name: Write key.properties
         run: |
           cat > android/key.properties <<EOF
@@ -38,6 +45,15 @@ jobs:
         run: |
           cp build/app/outputs/flutter-apk/app-release.apk anomalia.apk
 
+      - name: Verify APK signature
+        run: |
+          APKSIGNER="$(command -v apksigner || find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "::error::apksigner no encontrado"
+            exit 1
+          fi
+          "$APKSIGNER" verify --print-certs anomalia.apk
+
       - name: Checksum
         run: sha256sum anomalia.apk > checksums.txt
 
@@ -51,6 +67,7 @@ jobs:
             --notes "- Anomalia Mobile: complemento móvil oficial para Android de la plataforma Anomalía.
             - Diseñado para la recepción y consulta en tiempo real de alertas enriquecidas por Inteligencia Artificial.
             - Características: Recepción de alertas, Notificaciones Push (FCM), configuración rápida por escaneo de QR y autenticación OIDC/SSO.
-            - Archivos: anomalia.apk y checksums.txt." \
+            - Archivos: anomalia.apk y checksums.txt.
+            - Si actualizás desde la 1.0.0 (firmada con debug), desinstalá la app anterior antes de instalar esta versión." \
             anomalia.apk \
             checksums.txt

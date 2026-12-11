@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
+
 import 'screens/login_screen.dart';
 import 'screens/server_config_screen.dart';
 import 'screens/alerts_screen.dart';
@@ -82,7 +83,8 @@ class _AnomaliaAppState extends State<AnomaliaApp> {
     final nav = _navigatorKey.currentState;
     if (nav == null) return;
 
-    // Deep link para preconfigurar servidor: anomalia://config?base_url=...
+    // Deep link para preconfigurar servidor:
+    // anomalia://config?base_url=...&ca_url=...&ca_sha256=...
     if (uri.host == 'config') {
       final baseUrl =
           uri.queryParameters['base_url'] ?? uri.queryParameters['url'];
@@ -95,8 +97,11 @@ class _AnomaliaAppState extends State<AnomaliaApp> {
       }
 
       try {
-        await ApiService.probeServer(baseUrl);
-        final normalized = await ApiService.setBaseUrl(baseUrl);
+        final normalized = await ApiService.configureServer(
+          baseUrl: baseUrl,
+          caUrl: uri.queryParameters['ca_url'],
+          caSha256: uri.queryParameters['ca_sha256'],
+        );
         if (!mounted || !nav.mounted) return;
         _showMessage('Servidor configurado: $normalized');
         nav.pushAndRemoveUntil(
@@ -105,8 +110,8 @@ class _AnomaliaAppState extends State<AnomaliaApp> {
         );
       } catch (e) {
         _showMessage(
-          'No se pudo conectar con el servidor. Verificá la URL. '
-          '(${e.toString().replaceAll("Exception: ", "")})',
+          'No se pudo configurar el servidor. '
+          '${e.toString().replaceFirst("Exception: ", "")}',
           isError: true,
         );
       }
@@ -117,7 +122,8 @@ class _AnomaliaAppState extends State<AnomaliaApp> {
     if (uri.host != 'callback') return;
 
     final error =
-        uri.queryParameters['error'] ?? uri.queryParameters['error_description'];
+        uri.queryParameters['error'] ??
+        uri.queryParameters['error_description'];
     if (error != null && error.isNotEmpty) {
       _showMessage('Error OIDC: $error', isError: true);
       return;
@@ -147,7 +153,8 @@ class _AnomaliaAppState extends State<AnomaliaApp> {
       }
     } else {
       // Compatibilidad: token directo en el deep link.
-      token = uri.queryParameters['access_token'] ?? uri.queryParameters['token'];
+      token =
+          uri.queryParameters['access_token'] ?? uri.queryParameters['token'];
       username = uri.queryParameters['username'];
       role = uri.queryParameters['role'];
     }

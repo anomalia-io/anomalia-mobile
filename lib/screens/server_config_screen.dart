@@ -1,23 +1,49 @@
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+
 import '../services/api_service.dart';
 import 'login_screen.dart';
 
-/// Extrae la URL del servidor a partir del texto escaneado.
+/// Configuración extraída de un QR o URL de la consola web.
+class ScannedServerConfig {
+  final String baseUrl;
+  final String? caUrl;
+  final String? caSha256;
+
+  const ScannedServerConfig({required this.baseUrl, this.caUrl, this.caSha256});
+
+  bool get hasCaData =>
+      (caUrl != null && caUrl!.trim().isNotEmpty) ||
+      (caSha256 != null && caSha256!.trim().isNotEmpty);
+}
+
+String? _cleanScannedParam(String? value) {
+  final trimmed = value?.trim();
+  return trimmed == null || trimmed.isEmpty ? null : trimmed;
+}
+
+/// Extrae la configuración del servidor a partir del texto escaneado.
 ///
-/// Soporta el deep link `anomalia://config?base_url=...` y una URL cruda.
-String? parseScannedConfig(String raw) {
+/// Soporta el deep link
+/// `anomalia://config?base_url=...&ca_url=...&ca_sha256=...` y una URL cruda.
+ScannedServerConfig? parseScannedConfig(String raw) {
   final value = raw.trim();
   if (value.isEmpty) return null;
   try {
     final uri = Uri.parse(value);
     if (uri.scheme == 'anomalia' && uri.host == 'config') {
-      final q = uri.queryParameters['base_url'] ?? uri.queryParameters['url'];
-      if (q != null && q.trim().isNotEmpty) return q.trim();
-      return null;
+      final base = _cleanScannedParam(
+        uri.queryParameters['base_url'] ?? uri.queryParameters['url'],
+      );
+      if (base == null) return null;
+      return ScannedServerConfig(
+        baseUrl: base,
+        caUrl: _cleanScannedParam(uri.queryParameters['ca_url']),
+        caSha256: _cleanScannedParam(uri.queryParameters['ca_sha256']),
+      );
     }
   } catch (_) {}
-  return value;
+  return ScannedServerConfig(baseUrl: value);
 }
 
 /// Configuración del servidor (gateway) al que se conecta la app.
@@ -33,6 +59,8 @@ class ServerConfigScreen extends StatefulWidget {
 
 class _ServerConfigScreenState extends State<ServerConfigScreen> {
   final _urlController = TextEditingController();
+  final _caPemController = TextEditingController();
+  ScannedServerConfig? _pendingScannedConfig;
   bool _isLoading = false;
   String _errorMessage = '';
 
@@ -45,12 +73,14 @@ class _ServerConfigScreenState extends State<ServerConfigScreen> {
   @override
   void dispose() {
     _urlController.dispose();
+    _caPemController.dispose();
     super.dispose();
   }
 
-  Future<void> _saveAndTest() async {
-    final raw = _urlController.text.trim();
-    final validationError = ApiService.validateBaseUrl(raw);
+  Future<void> _saveAndTest({ScannedServerConfig? scanned}) async {
+    final effective = scanned ?? _pendingScannedConfig;
+    final rawBase = effective?.baseUrl ?? _urlController.text.trim();
+    final validationError = ApiService.validateBaseUrl(rawBase);
     if (validationError != null) {
       setState(() => _errorMessage = validationError);
       return;
@@ -62,8 +92,15 @@ class _ServerConfigScreenState extends State<ServerConfigScreen> {
     });
 
     try {
-      await ApiService.probeServer(raw);
-      final normalized = await ApiService.setBaseUrl(raw);
+      final manualCa = _caPemController.text.trim();
+      final normalized = await ApiService.configureServer(
+        baseUrl: rawBase,
+        caUrl: effective?.caUrl,
+        caSha256: effective?.caSha256,
+        caPem: manualCa.isEmpty ? null : manualCa,
+      );
+      _urlController.text = normalized;
+      _pendingScannedConfig = null;
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
@@ -81,8 +118,7 @@ class _ServerConfigScreenState extends State<ServerConfigScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _errorMessage =
-            'No se pudo conectar con el servidor. Verificá la URL. (${e.toString().replaceAll("Exception: ", "")})';
+        _errorMessage = e.toString().replaceFirst('Exception: ', '');
       });
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -98,13 +134,16 @@ class _ServerConfigScreenState extends State<ServerConfigScreen> {
 
     final parsed = parseScannedConfig(scanned);
     if (parsed == null) {
-      setState(() => _errorMessage =
-          'El QR no contiene una URL de servidor válida.');
+      setState(
+        () => _errorMessage = 'El QR no contiene una URL de servidor válida.',
+      );
       return;
     }
 
-    setState(() => _urlController.text = parsed);
-    await _saveAndTest();
+    _urlController.text = parsed.baseUrl;
+    _caPemController.clear();
+    _pendingScannedConfig = parsed;
+    await _saveAndTest(scanned: parsed);
   }
 
   @override
@@ -123,7 +162,11 @@ class _ServerConfigScreenState extends State<ServerConfigScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Icon(Icons.dns_outlined, size: 56, color: Colors.blueGrey),
+                const Icon(
+                  Icons.dns_outlined,
+                  size: 56,
+                  color: Colors.blueGrey,
+                ),
                 const SizedBox(height: 16),
                 const Text(
                   'Servidor de Anomalía',
@@ -141,6 +184,7 @@ class _ServerConfigScreenState extends State<ServerConfigScreen> {
                   controller: _urlController,
                   keyboardType: TextInputType.url,
                   autocorrect: false,
+                  onChanged: (_) => _pendingScannedConfig = null,
                   decoration: const InputDecoration(
                     labelText: 'URL del servidor',
                     hintText: 'https://192.168.1.27',
@@ -153,11 +197,35 @@ class _ServerConfigScreenState extends State<ServerConfigScreen> {
                   'Ejemplo: https://192.168.1.27  (se agrega /api/v1 automáticamente).',
                   style: TextStyle(fontSize: 12, color: Colors.grey),
                 ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _caPemController,
+                  keyboardType: TextInputType.multiline,
+                  autocorrect: false,
+                  maxLines: 5,
+                  decoration: const InputDecoration(
+                    labelText: 'CA del servidor (PEM, solo si es privada)',
+                    hintText: '-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----',
+                    prefixIcon: Icon(Icons.security),
+                    border: OutlineInputBorder(),
+                    alignLabelWithHint: true,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Opcional. Pegá la CA si el servidor usa un certificado con '
+                  'CA privada y no pudiste escanear el QR. No hace falta '
+                  'instalarla en Android.',
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                ),
                 if (_errorMessage.isNotEmpty) ...[
                   const SizedBox(height: 16),
                   Text(
                     _errorMessage,
-                    style: const TextStyle(color: Colors.red, fontWeight: FontWeight.w500),
+                    style: const TextStyle(
+                      color: Colors.red,
+                      fontWeight: FontWeight.w500,
+                    ),
                     textAlign: TextAlign.center,
                   ),
                 ],
@@ -173,7 +241,10 @@ class _ServerConfigScreenState extends State<ServerConfigScreen> {
                             style: ElevatedButton.styleFrom(
                               padding: const EdgeInsets.symmetric(vertical: 14),
                             ),
-                            label: const Text('Probar y guardar', style: TextStyle(fontSize: 16)),
+                            label: const Text(
+                              'Probar y guardar',
+                              style: TextStyle(fontSize: 16),
+                            ),
                           ),
                           const SizedBox(height: 12),
                           OutlinedButton.icon(
@@ -182,7 +253,10 @@ class _ServerConfigScreenState extends State<ServerConfigScreen> {
                             style: OutlinedButton.styleFrom(
                               padding: const EdgeInsets.symmetric(vertical: 14),
                             ),
-                            label: const Text('Escanear QR', style: TextStyle(fontSize: 16)),
+                            label: const Text(
+                              'Escanear QR',
+                              style: TextStyle(fontSize: 16),
+                            ),
                           ),
                         ],
                       ),
@@ -265,8 +339,11 @@ class _QrScannerViewState extends State<QrScannerView> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.no_photography_outlined,
-                size: 56, color: Colors.white70),
+            const Icon(
+              Icons.no_photography_outlined,
+              size: 56,
+              color: Colors.white70,
+            ),
             const SizedBox(height: 12),
             Text(
               permissionDenied
@@ -327,7 +404,10 @@ class _QrScannerViewState extends State<QrScannerView> {
                 child: Text(
                   'Error de escaneo: $_runtimeError',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.orangeAccent, fontSize: 12),
+                  style: const TextStyle(
+                    color: Colors.orangeAccent,
+                    fontSize: 12,
+                  ),
                 ),
               ),
             ),
