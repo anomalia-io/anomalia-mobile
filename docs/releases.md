@@ -17,17 +17,33 @@ Las versiones de Android se publican como **GitHub Releases** en
 
 > La app arranca sin servidor configurado: ingresá la URL de tu gateway (o escaneá el QR de la
 > consola web) en la pantalla de configuración. En el celular usá la IP LAN del gateway (o el
-> hostname provisto con `--hostname`), no `anomalia.local` salvo que resuelva en tu red, y confiá
-> la CA local si el build es release.
+> hostname provisto con `--hostname`), no `anomalia.local` salvo que resuelva en tu red. Si el
+> deployment usa CA privada (autofirmada o provista), el QR incluye `ca_url` y `ca_sha256`:
+> la app descarga y verifica la CA, la importa en memoria y la usa para TLS, sin
+> instalarla en Android. Si el certificado es público, el QR no trae CA.
 
-## Limitación de firma
+## Firma de release
 
-El workflow `.github/workflows/release.yml` genera un keystore y `android/key.properties`, pero
-`android/app/build.gradle.kts` todavía usa `signingConfigs.getByName("debug")` para el tipo
-`release`. Por eso el APK publicado como `anomalia.apk` **no debe considerarse firmado con una
-clave de distribución**. No hay un fingerprint de release confiable publicado todavía.
+Desde la **1.1.0**, `android/app/build.gradle.kts` lee `android/key.properties` y configura
+`signingConfigs.release` con `keyAlias`, `keyPassword`, `storeFile` y `storePassword`. El tipo
+`release` usa esa configuración; si el archivo no existe los builds **debug** siguen funcionando,
+pero un build **release** falla con un mensaje claro. El workflow decodifica el keystore desde
+`RELEASE_KEYSTORE`, verifica que `android/app/release-keystore.jks` exista y no esté vacío, y
+después de compilar ejecuta:
 
-Para inspeccionar lo que realmente trae el artefacto:
+```bash
+apksigner verify --print-certs anomalia.apk
+```
+
+Para publicar releases hay que configurar **cuatro secrets** en GitHub:
+`RELEASE_KEYSTORE` (base64 del `.jks`), `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_PASSWORD` y
+`RELEASE_KEY_ALIAS`. No se crean automáticamente.
+
+La versión **1.0.0** se publicó firmada con la clave de **debug**, por lo que Android no permite
+actualizarla in-place con una clave distinta: hay que **desinstalar** la 1.0.0 antes de instalar
+la 1.1.0 o posterior.
+
+Para inspeccionar la firma del artefacto:
 
 ```bash
 # Requiere Android SDK build-tools
@@ -46,10 +62,19 @@ flutter build apk --release
 # salida: build/app/outputs/flutter-apk/app-release.apk
 ```
 
-Para builds de desarrollo/pruebas:
+Para builds de desarrollo/pruebas (no requieren keystore):
 
 ```bash
 flutter build apk --debug
+```
+
+Para un release local, creá `android/key.properties` apuntando a tu keystore:
+
+```properties
+storePassword=...
+keyPassword=...
+keyAlias=...
+storeFile=/ruta/absoluta/a/release-keystore.jks
 ```
 
 No hay flujo de `flutter build ios --release`: iOS no tiene `GoogleService-Info.plist` ni setup de
@@ -68,5 +93,5 @@ git push origin v1.0.0
 
 El workflow espera los secrets `RELEASE_KEYSTORE` (base64 del `.jks`), `RELEASE_STORE_PASSWORD`,
 `RELEASE_KEY_PASSWORD` y `RELEASE_KEY_ALIAS`, compila, renombra el artefacto a `anomalia.apk`,
-genera `checksums.txt` y crea el Release con `--generate-notes`. Hasta que el Gradle consuma la
-configuración de firma de release, la advertencia de la sección anterior sigue aplicando.
+verifica la firma con `apksigner verify --print-certs`, genera `checksums.txt` y crea el Release
+con `--generate-notes`.

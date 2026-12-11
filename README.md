@@ -18,22 +18,28 @@ se llaman `anomalia.apk` y vienen con `checksums.txt` (SHA-256). Verificá la in
 sha256sum -c checksums.txt
 ```
 
-> Limitación conocida: `android/app/build.gradle.kts` todavía usa la configuración de firma
-> `debug` para el tipo `release`. El workflow de release genera un keystore y `key.properties`,
-> pero el Gradle actual no los consume; por eso el APK publicado **no debe considerarse firmado
-> con una clave de distribución**. Ver [releases.md](docs/releases.md).
+> Los APK desde la **1.1.0** se firman con un keystore de release dedicado. El
+> workflow valida la firma con `apksigner verify --print-certs`. La versión
+> **1.0.0** salió firmada con la clave de debug: para actualizar a 1.1.0 hay que
+> **desinstalar** la app anterior. Ver [releases.md](docs/releases.md).
 
 ### 2. Primera ejecución
 
 Al abrir la app por primera vez, solicitá la configuración del servidor:
 
-- **Manual**: ingresá la URL, p. ej. `https://192.168.1.50/api/v1`.
+- **Manual**: ingresá la URL, p. ej. `https://192.168.1.50/api/v1`. Si el servidor
+  usa una CA privada (autofirmada o provista), pegá también el PEM en el campo
+  opcional de CA.
 - **QR**: tocá **“Escanear QR”** para capturar el código expuesto en la consola web.
+  El QR puede incluir la URL del servidor, la URL de descarga de la CA
+  (`ca_url`) y su fingerprint SHA-256 (`ca_sha256`). La app descarga la CA,
+  verifica el hash y la importa en memoria para probar HTTPS; **no** hace falta
+  instalarla en el almacén de certificados de Android. Si el certificado es
+  público, el QR no trae CA y la app usa las roots públicas.
 
 La celular y la PC deben estar en la **misma LAN**. `anomalia.local` no resuelve en el celular
 (no comparte el `/etc/hosts` del host): usá la **IP LAN del servidor**. El certificado del gateway
-debe tener esa IP en su SAN y el cliente debe confiar en la CA local; si el SAN no coincide, la
-conexión fallará.
+debe tener esa IP en su SAN.
 
 ### 3. Usar la app
 
@@ -77,10 +83,10 @@ Se necesitan **las dos piezas**:
    `com.anomalia.anomaliagw_mobile`.
 
 Sin `google-services.json`, `Firebase.initializeApp()` falla de forma controlada y el registro de
-dispositivo no se intenta. En builds **debug** se acepta la CA local mediante
-`badCertificateCallback` (`kDebugMode`); en builds **release** el TLS es estricto y la CA debe
- estar instalada y confiada en el dispositivo. El proyecto no declara una configuración de red
- de Android: el comportamiento se explica por la confianza en la CA y por el callback de debug.
+dispositivo no se intenta. En builds **debug** se acepta cualquier certificado local mediante
+`badCertificateCallback` (`kDebugMode`). En builds **release** el TLS es estricto y usa la CA
+privada importada por QR (o pegada manualmente); si el certificado es público, valida contra
+las roots del sistema. La CA **no** se instala en el almacén de usuario de Android.
 
 Guías detalladas: [flutter-app.md](docs/flutter-app.md),
 [testing-on-device.md](docs/testing-on-device.md), [releases.md](docs/releases.md).
